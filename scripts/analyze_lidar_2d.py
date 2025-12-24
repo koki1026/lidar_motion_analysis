@@ -10,7 +10,7 @@ sys.path.append(str(Path(__file__).parent))
 
 from modules.geometry import laserscan_to_xy, cluster_1d_by_y, pick_board_cluster
 from modules.rosbag_loader import get_scan_generator
-from modules.plotting import save_plots
+from modules.plotting import save_plots, save_windowed_plots, plot_acceleration_and_points
 
 def ema_filter(x, alpha=0.2):
     y = np.zeros_like(x, dtype=np.float64)
@@ -41,6 +41,7 @@ def main():
     # Storage
     times = []
     positions = [] # [[x, y], ...]
+    num_points_list = []
 
     # Tracking state
     prev_centroid = None
@@ -76,6 +77,7 @@ def main():
             prev_centroid = centroid
             times.append(t)
             positions.append(centroid)
+            num_points_list.append(len(roi))
 
     if not times:
         print("No valid object tracks found.")
@@ -99,24 +101,35 @@ def main():
     # v[1:] = diff(pos) / dt
     v[1:, 0] = np.diff(pos_smooth[:, 0]) / dt
     v[1:, 1] = np.diff(pos_smooth[:, 1]) / dt
-    # v[0] remains 0 (or can copy v[1])
+    # Calculate Acceleration
+    acc = np.zeros_like(positions)
+    acc[1:, 0] = np.diff(v[:, 0]) / dt
+    acc[1:, 1] = np.diff(v[:, 1]) / dt
+    
+    num_points = np.array(num_points_list)
 
     # Save CSV
     print(f"Saving to {args.out_csv}...")
     with open(args.out_csv, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["time", "raw_x", "raw_y", "smooth_x", "smooth_y", "vx", "vy"])
+        writer.writerow(["time", "raw_x", "raw_y", "smooth_x", "smooth_y", "vx", "vy", "ax", "ay", "num_points"])
         for i in range(len(times)):
             writer.writerow([
                 f"{times[i]:.6f}",
                 f"{positions[i, 0]:.6f}", f"{positions[i, 1]:.6f}",
                 f"{pos_smooth[i, 0]:.6f}", f"{pos_smooth[i, 1]:.6f}",
-                f"{v[i, 0]:.6f}", f"{v[i, 1]:.6f}"
+                f"{v[i, 0]:.6f}", f"{v[i, 1]:.6f}",
+                f"{acc[i, 0]:.6f}", f"{acc[i, 1]:.6f}",
+                num_points[i]
             ])
 
     # Plots
     print(f"Saving plots to {args.out_plot_dir}...")
     save_plots(times, pos_smooth, v, args.out_plot_dir)
+    plot_acceleration_and_points(times, acc, num_points, args.out_plot_dir)
+    
+    print("Saving windowed plots...")
+    save_windowed_plots(times, pos_smooth, args.out_plot_dir)
 
     print("Done.")
 
